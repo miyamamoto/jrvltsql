@@ -4,8 +4,10 @@ The layout is pinned to JV-Data 4.8.0.2 / 4.9.0.1 (フォーマット ３０．�
 and SDK 5.0.0 ``JV_WF_INFO``.  Ver.4.1.1 (2011-09-28) corrected the carryover
 balance name and documented initial values plus the no-hit payout tuple;
 Ver.4.2.0 (2012-02-21) made the initial carryover amount required for
-statuses 1, 2 and 9.  Neither change altered a byte position or the length,
-so this parser distinguishes them by the embedded data-creation date.
+statuses 1, 2 and 9 (status 1 may still be blank; see
+``initial_carryover_availability``).  Neither change altered a byte position
+or the length, so this parser distinguishes them by the embedded
+data-creation date.
 """
 
 import json
@@ -37,7 +39,7 @@ class WFParser:
     REQUIRED_PAYLOAD_STATUSES = frozenset({"3", "7"})
     FLAG_VALUES = frozenset({"0", "1"})
     FLAG_INITIAL_VALUE = "0"
-    # Ver.4.2.0 (2012-02-21) から項番14 キャリーオーバー金額初期が 1/2/9 でも必須
+    # 項番14 キャリーオーバー金額初期は 2/3/7/9 で必須、1 は空欄または数値
     INITIAL_CARRYOVER_REQUIRED_FROM = date(2012, 2, 21)
     RESERVED_SPAN_WIDTHS = {"Yobi1": 2, "Yobi2": 6}
     # 特記事項: 重勝式中止時の払戻情報 (組番 / 払戻金 / 的中票数)
@@ -202,6 +204,10 @@ class WFParser:
     def initial_carryover_availability(cls, status: str, make_date: date) -> str:
         """Return the official 項番14 availability for this record version."""
         if make_date >= cls.INITIAL_CARRYOVER_REQUIRED_FROM:
+            if status == "1":
+                # 詳細発表時は、直前の WIN5 が確定する前に発表されると項番14 が
+                # まだ決まっておらず空欄で配信される (0B51 の実配信で確認)
+                return "optional"
             return "required"
         if status == "1":
             return "initial"
@@ -219,7 +225,7 @@ class WFParser:
         (Kumi, PayJyushosiki, TekichuHyosu) tuples.  Availability follows the
         official legend: statuses 1 keep initial values (-), 2/9 may or may not
         set values (△), 3/7 set them (○); race composites and the initial
-        carryover amount are set for every status (post-Ver.4.2.0).
+        carryover amount (except status 1) are set for every status (post-Ver.4.2.0).
         """
         for name in cls.RACE_INFO_FIELDS:
             cls._require_race_composite(name, values.get(name))
