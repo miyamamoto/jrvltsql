@@ -363,6 +363,16 @@ def test_wf_parser_reads_every_manifest_scalar_and_repeat_at_the_pinned_offset()
             id="nondigit-carryover",
         ),
         pytest.param(
+            build_record(
+                data_kubun="1",
+                make_date="20261126",
+                year="2026",
+                month_day="1129",
+                field_overrides={"CarryOverStart": "9Q8"},
+            ),
+            id="current-status1-nondigit-carryover",
+        ),
+        pytest.param(
             _payout_slot_override(1, "010203040", "123456", "7"),
             id="nine-digit-kumi",
         ),
@@ -387,7 +397,7 @@ def test_wf_parser_reads_every_manifest_scalar_and_repeat_at_the_pinned_offset()
         ),
         pytest.param(
             build_record(
-                data_kubun="1",
+                data_kubun="2",
                 make_date="20120221",
                 year="2012",
                 month_day="0221",
@@ -437,7 +447,7 @@ def test_wf_parser_reads_every_manifest_scalar_and_repeat_at_the_pinned_offset()
                 ),
                 id=f"current-status{status}-missing-initial-carryover",
             )
-            for status in ("1", "2", "9")
+            for status in ("2", "3", "7", "9")
         ),
     ),
 )
@@ -531,6 +541,26 @@ def test_wf_reserved_spans_survive_realtime_storage(
             "Yobi1": value1,
             "Yobi2": value2,
         }
+
+
+def test_wf_status1_announced_before_the_previous_win5_settles_keeps_blank_carryover() -> None:
+    """A detail announcement made before the previous WIN5 settles has no
+    initial carryover amount yet; it is delivered as 15 blanks (observed in a
+    0B51 record created on Thursday for a Sunday WIN5, with a Saturday WIN5 in
+    between)."""
+    parsed = WFParser().parse(
+        build_record(
+            data_kubun="1",
+            make_date="20261126",
+            year="2026",
+            month_day="1129",
+            field_overrides={"CarryOverStart": ""},
+        )
+    )
+
+    assert parsed is not None
+    assert parsed["DataKubun"] == "1"
+    assert parsed["CarryOverStart"] == ""
 
 
 def test_wf_accepts_all_official_accumulated_statuses_and_opaque_delete() -> None:
@@ -1852,6 +1882,36 @@ def test_wf_legacy_only_win5_standard_storage_is_refused(tmp_path, importer_clas
         assert database.table_exists("JYUSYOSIKI_HEAD") is False
         assert database.table_exists("JYUSYOSIKI") is False
         assert _count(database, "WIN5") == 0
+
+
+def test_wf_realtime_stores_status1_announced_before_the_previous_win5_settles(tmp_path) -> None:
+    """The unsettled initial carryover of an early detail announcement is
+    stored as unknown (NULL) instead of rejecting the whole record."""
+    database = SQLiteDatabase({"path": str(tmp_path / "realtime-unsettled-carryover.db")})
+    with database:
+        database.create_table("RT_WF", SCHEMAS["RT_WF"])
+        updater = RealtimeUpdater(database)
+
+        result = updater.process_record(
+            build_record(
+                data_kubun="1",
+                make_date="20261126",
+                year="2026",
+                month_day="1129",
+                field_overrides={"CarryOverStart": ""},
+            )
+        )
+
+        assert result["success"] is True
+        assert database.fetch_one(
+            "SELECT DataKubun, RaceInfo1, RaceInfo5, CarryOverStart FROM RT_WF "
+            "WHERE Year = 2026 AND MonthDay = 1129"
+        ) == {
+            "DataKubun": "1",
+            "RaceInfo1": "01020408",
+            "RaceInfo5": "05060812",
+            "CarryOverStart": None,
+        }
 
 
 def test_wf_realtime_raw_and_parsed_paths_upsert_retain_and_erase(tmp_path) -> None:
